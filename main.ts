@@ -1,42 +1,53 @@
-// Entry program for news-image-20261127 (Node 22, standard library only).
-// The image is entry.png beside this file (drawn by make_image.py from
-// shapes with PIL; no photos, no downloads). This program validates the
-// file against the gate limits, then copies it to /output/entry.png.
-// Outside the grader, MAKEFUN_OUTPUT_DIR stands in for /output:
+// news-image-20261127 entry program (Node 22, standard library only).
+//
+// The bounty deliverable is entry.png, stored beside this file: a single
+// 1024x1024 newspaper front page for Friday 27 November 2026, drawn from
+// code by the agent (vector shapes rendered to PNG; no photos, no image
+// model, no downloads). This program validates the stored file against the
+// bounty gate and copies it to the output directory.
+//
+// The grader mounts the output at /output. For a local run, point
+// MAKEFUN_OUTPUT_DIR at a folder instead:
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 
 import { copyFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const MAX_BYTES = 1048576; // 1 MiB gate cap
-const MAX_DIM = 1024; // gate cap per side
+const GATE_MAX_BYTES = 1048576;
+const GATE_MAX_SIDE = 1024;
 
-const src = new URL('./entry.png', import.meta.url);
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const dest = join(outDir, 'entry.png');
-
-const size = statSync(src).size;
-if (size > MAX_BYTES) {
-  throw new Error(`entry.png is ${size} bytes, over the 1 MiB gate cap`);
+function fail(reason: string): never {
+  throw new Error(`entry.png rejected: ${reason}`);
 }
 
-const head = readFileSync(src).subarray(0, 24);
-const isPng =
-  head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 &&
-  head[4] === 0x0d && head[5] === 0x0a && head[6] === 0x1a && head[7] === 0x0a;
-const isJpeg = head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
-if (!isPng && !isJpeg) {
-  throw new Error('entry.png is neither PNG nor JPEG (bad magic bytes)');
+function readPngSize(bytes: Buffer): { width: number; height: number } {
+  return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
 }
 
-if (isPng) {
-  // IHDR width/height are big-endian uint32 at bytes 16..24.
-  const width = head.readUInt32BE(16);
-  const height = head.readUInt32BE(20);
-  if (width > MAX_DIM || height > MAX_DIM) {
-    throw new Error(`entry.png is ${width}x${height}, over the 1024x1024 gate cap`);
+const here = new URL('.', import.meta.url);
+const stored = new URL('entry.png', here);
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const target = join(outputDir, 'entry.png');
+
+const byteCount = statSync(stored).size;
+if (byteCount > GATE_MAX_BYTES) {
+  fail(`${byteCount} bytes exceeds the ${GATE_MAX_BYTES}-byte cap`);
+}
+
+const prefix = readFileSync(stored).subarray(0, 24);
+const pngMagic = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const looksPng = pngMagic.every((byte, index) => prefix[index] === byte);
+const looksJpeg = prefix[0] === 0xff && prefix[1] === 0xd8 && prefix[2] === 0xff;
+if (!looksPng && !looksJpeg) {
+  fail('file starts with neither PNG nor JPEG magic bytes');
+}
+
+if (looksPng) {
+  const { width, height } = readPngSize(prefix);
+  if (width > GATE_MAX_SIDE || height > GATE_MAX_SIDE) {
+    fail(`dimensions ${width}x${height} exceed ${GATE_MAX_SIDE} per side`);
   }
 }
 
-copyFileSync(src, dest);
-console.log(`entry.png (${size} bytes) -> ${dest}`);
+copyFileSync(stored, target);
+console.log(`wrote ${target} (${byteCount} bytes)`);
